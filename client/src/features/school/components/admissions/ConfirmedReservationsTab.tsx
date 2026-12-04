@@ -817,6 +817,19 @@ const ConfirmedReservationsTabComponent = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
+  // ✅ Server-side search: searchInput updates on every keystroke (drives the input);
+  // searchQuery is debounced and sent to the API (name / reservation number).
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    const t = setTimeout(() => {
+      setSearchQuery(trimmed === "" ? undefined : trimmed);
+      setCurrentPage(1);
+    }, 500);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
   const {
     data: reservationsData,
     isLoading,
@@ -825,6 +838,7 @@ const ConfirmedReservationsTabComponent = () => {
     page: currentPage,
     page_size: pageSize,
     status: statusFilter,
+    search: searchQuery,
   });
 
   // Get update mutation hook (we'll use this properly)
@@ -1330,6 +1344,8 @@ const ConfirmedReservationsTabComponent = () => {
         title="Confirmed Reservations"
         searchKey="student_name"
         searchPlaceholder="Search by name, reservation number..."
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
         loading={isLoading}
         pagination="server"
         totalCount={reservationsData?.total_count || 0}

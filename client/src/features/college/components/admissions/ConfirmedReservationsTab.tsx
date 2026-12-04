@@ -857,6 +857,19 @@ const ConfirmedReservationsTabComponent = () => {
   // Edit form state
   const [editForm, setEditForm] = useState<Reservation | null>(null);
 
+  // ✅ Server-side search: searchInput updates on every keystroke (drives the input);
+  // searchQuery is debounced and sent to the API (name / reservation number).
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    const t = setTimeout(() => {
+      setSearchQuery(trimmed === "" ? undefined : trimmed);
+      setCurrentPage(1);
+    }, 500);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
   // Fetch reservations
   const {
     data: reservationsData,
@@ -866,6 +879,7 @@ const ConfirmedReservationsTabComponent = () => {
     page: currentPage,
     page_size: pageSize,
     status: statusFilter,
+    search: searchQuery,
   });
 
   // Memoized data processing
@@ -1393,6 +1407,8 @@ const ConfirmedReservationsTabComponent = () => {
         title="Confirmed Reservations"
         searchKey="student_name"
         searchPlaceholder="Search by name, reservation number..."
+        searchValue={searchInput}
+        onSearchChange={setSearchInput}
         loading={isLoading}
         showSearch={true}
         pagination="server"
