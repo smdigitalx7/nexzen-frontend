@@ -53,6 +53,12 @@ import {
 import { SchoolReservationHeader } from "./SchoolReservationHeader";
 import { SchoolReservationViewContent } from "./SchoolReservationViewContent";
 
+// Parses an ID from form state; returns null for empty, "0", or invalid values.
+const toPositiveId = (value: unknown): number | null => {
+  const n = Number(value);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+
 const ReservationManagementComponent = () => {
   const queryClient = useQueryClient();
   const { currentBranch } = useAuthStore();
@@ -260,20 +266,21 @@ const ReservationManagementComponent = () => {
   // Update form with fees when class data is available (handled via selectedClassData)
   const handleClassChange = useCallback(
     (classId: string) => {
-      const selectedClass = classes.find(
-        (c) => c.class_id.toString() === classId
-      );
-      if (selectedClass) {
-        setSelectedClassId(selectedClass.class_id);
-        setForm((prev) => ({
-          ...prev,
-          class_name: selectedClass.class_name,
-          // Auto-set preferred_class_id based on selected class
-          preferred_class_id: selectedClass.class_id.toString(),
-        }));
-        // Fees will be updated when selectedClassData is fetched (via useSchoolClass hook)
-        // This happens automatically when selectedClassId changes
+      const id = toPositiveId(classId);
+      if (!id) {
+        setSelectedClassId(null);
+        setForm((prev) => ({ ...prev, preferred_class_id: "0" }));
+        return;
       }
+      const selectedClass = classes.find((c) => c.class_id === id);
+      // Always keep the ID from the dropdown, even if the parent's class list
+      // isn't loaded yet; fees are fetched by ID via useSchoolClass.
+      setSelectedClassId(id);
+      setForm((prev) => ({
+        ...prev,
+        ...(selectedClass ? { class_name: selectedClass.class_name } : {}),
+        preferred_class_id: id.toString(),
+      }));
     },
     [classes]
   );
@@ -297,17 +304,15 @@ const ReservationManagementComponent = () => {
   // Edit mode handlers
   const handleEditClassChange = useCallback(
     (classId: string) => {
-      const selectedClass = classes.find(
-        (c) => c.class_id.toString() === classId
-      );
-      if (selectedClass) {
-        setEditSelectedClassId(selectedClass.class_id);
-        setEditForm((prev: any) => ({
-          ...prev,
-          class_name: selectedClass.class_name,
-          preferred_class_id: selectedClass.class_id.toString(),
-        }));
-      }
+      const id = toPositiveId(classId);
+      if (!id) return;
+      const selectedClass = classes.find((c) => c.class_id === id);
+      setEditSelectedClassId(id);
+      setEditForm((prev: any) => ({
+        ...prev,
+        ...(selectedClass ? { class_name: selectedClass.class_name } : {}),
+        preferred_class_id: id.toString(),
+      }));
     },
     [classes]
   );
@@ -327,26 +332,29 @@ const ReservationManagementComponent = () => {
     [distanceSlabs]
   );
 
-  // Get preferred_class_id from form (for API submission)
+  // Get preferred_class_id from form (for API submission).
+  // Uses the stored ID first; the name lookup is only a fallback because the
+  // class list is lazy-loaded and may be empty. Returns null (never 0) when
+  // the class can't be resolved, so callers can block or skip the field.
   const getPreferredClassId = useCallback(
-    (formState: ReservationFormState = form) => {
+    (formState: ReservationFormState = form): number | null => {
+      const storedId = toPositiveId(formState.preferred_class_id);
+      if (storedId) return storedId;
       const selectedClass = classes.find(
         (c) => c.class_name === formState.class_name
       );
-      return selectedClass ? selectedClass.class_id : 0;
+      return selectedClass ? selectedClass.class_id : null;
     },
     [classes, form]
   );
 
-  // Get preferred_distance_slab_id from form (for API submission)
+  // Get preferred_distance_slab_id from form (for API submission).
+  // The dropdown stores the slab ID directly, so use it as-is; don't depend
+  // on the lazily-loaded slab list. Returns null when no slab is selected.
   const getPreferredDistanceSlabId = useCallback(
-    (formState: ReservationFormState = form) => {
-      const selectedSlab = distanceSlabs?.find(
-        (s) => s.slab_id.toString() === formState.preferred_distance_slab_id
-      );
-      return selectedSlab ? selectedSlab.slab_id : 0;
-    },
-    [distanceSlabs, form]
+    (formState: ReservationFormState = form): number | null =>
+      toPositiveId(formState.preferred_distance_slab_id),
+    [form]
   );
 
   // Memoized fee calculations
@@ -526,6 +534,29 @@ const ReservationManagementComponent = () => {
         return;
       }
 
+      // A reservation without a valid class can never be enrolled
+      const preferredClassId = getPreferredClassId();
+      if (!preferredClassId) {
+        toast({
+          title: "Validation Error",
+          description: "Please select a class for the reservation",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      const preferredDistanceSlabId = form.transport_required
+        ? getPreferredDistanceSlabId()
+        : null;
+      if (form.transport_required && !preferredDistanceSlabId) {
+        toast({
+          title: "Validation Error",
+          description: "Please select a distance slab when transport is required",
+          variant: "destructive",
+        });
+        return;
+      }
+
       // Map form fields to backend schema as JSON object
       const payload: SchoolReservationCreate = {
         student_name: form.student_name,
@@ -550,7 +581,7 @@ const ReservationManagementComponent = () => {
         permanent_address: form.permanent_address || "",
         application_fee: Number(form.application_fee || 0),
         application_fee_paid: form.application_fee_paid || false,
-        preferred_class_id: getPreferredClassId(),
+        preferred_class_id: preferredClassId,
         class_name: form.class_name || "",
         tuition_fee: Number(form.tuition_fee || 0),
         book_fee: Number(form.book_fee || 0),
@@ -559,10 +590,7 @@ const ReservationManagementComponent = () => {
           form.transport_required && form.preferred_transport_id
             ? Number(form.preferred_transport_id)
             : 0,
-        preferred_distance_slab_id:
-          form.transport_required && form.preferred_distance_slab_id
-            ? getPreferredDistanceSlabId()
-            : 0,
+        preferred_distance_slab_id: preferredDistanceSlabId ?? 0,
         pickup_point: form.transport_required ? form.pickup_point || "" : "",
         transport_fee: form.transport_required ? Number(transportFee || 0) : 0,
         status: "PENDING" as const,
@@ -732,8 +760,12 @@ const ReservationManagementComponent = () => {
         const mappedForm = mapApiToForm(data);
         setEditForm(mappedForm);
 
-        // Set the edit selected class ID to fetch class details
-        if (mappedForm.class_name) {
+        // Set the edit selected class ID to fetch class details.
+        // Prefer the stored class ID; fall back to matching by name.
+        const storedClassId = toPositiveId(mappedForm.preferred_class_id);
+        if (storedClassId) {
+          setEditSelectedClassId(storedClassId);
+        } else if (mappedForm.class_name) {
           const selectedClass = classes.find(
             (c) => c.class_name === mappedForm.class_name
           );
@@ -742,9 +774,11 @@ const ReservationManagementComponent = () => {
           }
         }
 
-        // Enable distanceSlabs and routes queries for edit form
+        // Enable classes, distanceSlabs and routes queries for edit form
+        // (classes is needed to resolve class_name -> class_id on save)
         setDropdownsOpened((prev) => ({
           ...prev,
+          classes: true,
           distanceSlabs: true,
           routes: true,
         }));
@@ -900,6 +934,23 @@ const ReservationManagementComponent = () => {
 
   const submitEdit = useCallback(async () => {
     if (!selectedReservation?.reservation_id || !editForm) return;
+
+    // Resolve the class; if it can't be resolved, leave it out of the payload
+    // so the stored class is NOT overwritten (previously this sent 0).
+    const editClassId = getPreferredClassId(editForm);
+
+    const editSlabId = editForm.transport_required
+      ? getPreferredDistanceSlabId(editForm)
+      : null;
+    if (editForm.transport_required && !editSlabId) {
+      toast({
+        title: "Validation Error",
+        description: "Please select a distance slab when transport is required",
+        variant: "destructive",
+      });
+      return;
+    }
+
     try {
       // Convert editForm to JSON payload (backend expects JSON, not FormData)
       const payload = {
@@ -929,16 +980,13 @@ const ReservationManagementComponent = () => {
         permanent_address: editForm.permanent_address || "",
         application_fee: Number(editForm.application_fee || 0),
         application_fee_paid: editForm.application_fee_paid,
-        preferred_class_id: getPreferredClassId(editForm),
+        ...(editClassId ? { preferred_class_id: editClassId } : {}),
         transport_required: editForm.transport_required,
         preferred_transport_id:
           editForm.transport_required && editForm.preferred_transport_id
             ? Number(editForm.preferred_transport_id)
             : 0,
-        preferred_distance_slab_id:
-          editForm.transport_required && editForm.preferred_distance_slab_id
-            ? getPreferredDistanceSlabId(editForm)
-            : 0,
+        preferred_distance_slab_id: editSlabId ?? 0,
         pickup_point: editForm.transport_required
           ? editForm.pickup_point || ""
           : "",
