@@ -934,10 +934,13 @@ const ConfirmedReservationsTabComponent = () => {
       formData.append("permanent_address", editForm.permanent_address);
       formData.append("application_fee", editForm.application_fee.toString());
       formData.append("application_fee_paid", editForm.application_fee_paid);
-      formData.append(
-        "preferred_class_id",
-        editForm.preferred_class_id.toString()
-      );
+      // Only send a valid class ID; never overwrite the stored class with 0/null
+      if (Number(editForm.preferred_class_id) > 0) {
+        formData.append(
+          "preferred_class_id",
+          editForm.preferred_class_id.toString()
+        );
+      }
       if (editForm.preferred_transport_id) {
         formData.append(
           "preferred_transport_id",

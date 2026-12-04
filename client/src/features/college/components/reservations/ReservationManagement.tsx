@@ -743,6 +743,12 @@ function ReservationManagementComponent() {
     const siblings = isView
       ? (r as CollegeReservationView).siblings
       : (r as CollegeReservationRead).siblings || [];
+    // NOTE: CollegeReservationRead also has father_or_guardian_name, so isView is
+    // true for full records too. Read ID fields directly whenever present so an
+    // edit never maps them to "0" and wipes the stored class/group/course/transport.
+    const rr = r as CollegeReservationRead;
+    const idOr = (v: number | null | undefined, fallback: string) =>
+      v != null && Number(v) > 0 ? String(v) : fallback;
 
     return {
       studentName: r.student_name || "",
@@ -795,25 +801,16 @@ function ReservationManagementComponent() {
         ? `${r.group_name}${r.course_name ? ` - ${r.course_name}` : ""}`
         : "",
       group: r.group_name || "",
-      course: isView
-        ? "N/A"
-        : (r as CollegeReservationRead).preferred_course_id
-          ? String((r as CollegeReservationRead).preferred_course_id)
-          : "N/A",
+      course: idOr(rr.preferred_course_id, "N/A"),
       courseName: r.course_name || "N/A",
-      transport: isView
-        ? ""
-        : (r as CollegeReservationRead).preferred_transport_id
+      transport:
+        rr.preferred_transport_id != null && Number(rr.preferred_transport_id) > 0
           ? "Yes"
-          : "No",
-      busRoute: isView
-        ? ""
-        : (r as CollegeReservationRead).preferred_transport_id
-          ? String((r as CollegeReservationRead).preferred_transport_id)
-          : "",
-      pickupPoint: isView
-        ? ""
-        : (r as CollegeReservationRead).pickup_point || "",
+          : isView && !("preferred_transport_id" in r)
+            ? ""
+            : "No",
+      busRoute: idOr(rr.preferred_transport_id, ""),
+      pickupPoint: rr.pickup_point || "",
       applicationFee: "",
       reservationFee: isView
         ? (r as CollegeReservationView).application_fee || ""
@@ -821,16 +818,8 @@ function ReservationManagementComponent() {
           ? String((r as CollegeReservationRead).application_fee)
           : "",
       remarks: (r as CollegeReservationRead).remarks || "",
-      preferredClassId: isView
-        ? "0"
-        : (r as CollegeReservationRead).preferred_class_id != null
-          ? String((r as CollegeReservationRead).preferred_class_id)
-          : "0",
-      preferredGroupId: isView
-        ? "0"
-        : (r as CollegeReservationRead).preferred_group_id != null
-          ? String((r as CollegeReservationRead).preferred_group_id)
-          : "0",
+      preferredClassId: idOr(rr.preferred_class_id, "0"),
+      preferredGroupId: idOr(rr.preferred_group_id, "0"),
       bookFee: isView
         ? (r as CollegeReservationView).book_fee || "0"
         : (r as CollegeReservationRead).book_fee != null
@@ -997,7 +986,15 @@ function ReservationManagementComponent() {
   const submitEdit = useCallback(async () => {
     if (!selectedReservation?.reservation_id || !editForm) return;
     try {
-      const payload = buildPayloadFromForm(editForm);
+      const payload: Partial<CollegeReservationCreate> =
+        buildPayloadFromForm(editForm);
+      // Never overwrite the stored class/group with 0 (unresolved) values
+      if (!(Number(payload.preferred_class_id) > 0)) {
+        delete payload.preferred_class_id;
+      }
+      if (!(Number(payload.preferred_group_id) > 0)) {
+        delete payload.preferred_group_id;
+      }
 
       // Use service directly with proper cache invalidation and refetch
       await CollegeReservationsService.update(
