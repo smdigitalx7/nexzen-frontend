@@ -66,6 +66,7 @@ type ReservationFormState = {
   permanent_address: string;
   application_fee: string;
   class_name: string;
+  preferred_class_id?: string;
   tuition_fee: string;
   book_fee: string;
   transport_required: boolean;
@@ -797,27 +798,33 @@ const ReservationFormComponent = ({
                 <SchoolClassDropdown
                   id="class_name"
                   value={
-                    form.class_name
-                      ? classes.find((c) => c.class_name === form.class_name)
-                        ?.class_id || null
-                      : null
+                    Number(form.preferred_class_id) > 0
+                      ? Number(form.preferred_class_id)
+                      : form.class_name
+                        ? classes.find((c) => c.class_name === form.class_name)
+                          ?.class_id || null
+                        : null
                   }
                   onChange={(value) => {
                     if (value !== null) {
                       const selectedClass = classes.find(
                         (c) => c.class_id === value
                       );
-                      // Always call onClassChange to update fees, even if class not found in prop
+                      // Store the class ID straight from the dropdown so it is never lost.
+                      // setForm must run BEFORE onClassChange: onClassChange queues a
+                      // functional update, and a later setForm(object) would overwrite it
+                      // with stale state (this is how preferred_class_id used to get lost).
+                      setForm({
+                        ...form,
+                        preferred_class_id: value.toString(),
+                        ...(selectedClass
+                          ? { class_name: selectedClass.class_name }
+                          : {}),
+                      });
+                      // Updates fees (and class_name when the parent has the class list)
                       onClassChange(value.toString());
-                      // Update class_name if found in prop, otherwise it will be updated by parent
-                      if (selectedClass) {
-                        setForm({
-                          ...form,
-                          class_name: selectedClass.class_name,
-                        });
-                      }
                     } else {
-                      setForm({ ...form, class_name: "" });
+                      setForm({ ...form, class_name: "", preferred_class_id: "0" });
                       onClassChange("0");
                     }
                   }}
